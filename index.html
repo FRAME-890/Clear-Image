@@ -39,9 +39,10 @@ li .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowr
 <section id="drop" tabindex="0" role="button"><b>แตะเพื่อเลือกรูป หรือลากมาวาง</b><span class="mute">JPG, PNG, WebP เลือกได้หลายรูปพร้อมกัน</span></section>
 <input id="pick" type="file" accept="image/*" multiple hidden>
 <section>
-<label>ความคมชัด <span id="av" class="mute"></span><input id="amt" type="range" min="0" max="250" value="100"></label>
-<label>รัศมีเส้นขอบ <span id="rv" class="mute"></span><input id="rad" type="range" min="1" max="4" value="1"></label>
-<label>กันจุดรบกวน <span id="tv" class="mute"></span><input id="thr" type="range" min="0" max="20" value="3"></label>
+<label>ลดเม็ดก่อนขยาย <span id="mv" class="mute"></span><input id="smooth" type="range" min="0" max="100" value="50"></label>
+<label>ความคมชัด <span id="av" class="mute"></span><input id="amt" type="range" min="0" max="250" value="70"></label>
+<label>รัศมีเส้นขอบ <span id="rv" class="mute"></span><input id="rad" type="range" min="1" max="4" value="2"></label>
+<label>กันจุดรบกวน <span id="tv" class="mute"></span><input id="thr" type="range" min="0" max="20" value="6"></label>
 <label>ตัวประมวลผล<select id="engine"><option value="auto">อัตโนมัติ (การ์ดจอก่อน)</option><option value="gpu">การ์ดจอ (GPU)</option><option value="npu">NPU ผ่าน WebNN (ทดลอง)</option><option value="cpu">CPU</option></select></label>
 <p class="mute" id="hw"></p>
 <div class="two">
@@ -67,7 +68,7 @@ const inClaude=!!window.claude;
 const ready=inClaude&&window.claude.use?window.claude.use("downloads").then(d=>dl=d).catch(()=>{}):Promise.resolve();
 
 /* ฟังก์ชันนี้ถูกส่งไปรันใน Worker ด้วย จึงต้องไม่อ้างถึงตัวแปรภายนอก */
-function sharpen(img,w,h,amount,radius,thr){
+function sharpen(img,w,h,amount,radius,thr,blur){
   const d=img.data,n=w*h,Y=new Float32Array(n),A=new Float32Array(n),B=new Float32Array(n);
   for(let i=0,j=0;i<n;i++,j+=4)Y[i]=A[i]=.299*d[j]+.587*d[j+1]+.114*d[j+2];
   const pass=(src,dst,len,lines,step,line)=>{
@@ -77,11 +78,18 @@ function sharpen(img,w,h,amount,radius,thr){
       for(let k=0;k<len;k++){dst[s+k*step]=sum/(2*radius+1);sum+=at(k+radius+1)-at(k-radius);}
     }
   };
-  for(let p=0;p<2;p++){pass(A,B,w,h,1,w);pass(B,A,h,w,w,1);}
+  if(blur)A.set(blur);else for(let p=0;p<2;p++){pass(A,B,w,h,1,w);pass(B,A,h,w,w,1);}
+  const extreme=(src,pick)=>{
+    const t=new Float32Array(n),o=new Float32Array(n);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;let v=src[i];for(let k=-2;k<=2;k++)v=pick(v,src[i+Math.min(w-1-x,Math.max(-x,k))]);t[i]=v}
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;let v=t[i];for(let k=-2;k<=2;k++)v=pick(v,t[i+Math.min(h-1-y,Math.max(-y,k))*w]);o[i]=v}
+    return o;
+  };
+  const lo=extreme(Y,Math.min),hi=extreme(Y,Math.max);
   for(let i=0,j=0;i<n;i++,j+=4){
     const diff=Y[i]-A[i];
     if(Math.abs(diff)<thr)continue;
-    const add=amount*diff;d[j]+=add;d[j+1]+=add;d[j+2]+=add;
+    const add=Math.min(hi[i]+3,Math.max(lo[i]-3,Y[i]+amount*diff))-Y[i];d[j]+=add;d[j+1]+=add;d[j+2]+=add;
   }
   return img;
 }
@@ -104,7 +112,9 @@ function engineCore(sharpen){
       float v=floor(clamp(s/(n*n),0.,1.)*65535.+.5);o=vec4(floor(v/256.)/255.,mod(v,256.)/255.,0,1);}`;
     const fs2=head+`void main(){ivec2 m=textureSize(img,0)-1,p=ivec2(int(gl_FragCoord.x),m.y-int(gl_FragCoord.y));float s=0.,n=float(2*R+1);
       for(int k=-2*R;k<=2*R;k++)s+=(n-float(abs(k)))*unpack(texelFetch(tmp,clamp(p+ivec2(0,k),ivec2(0),m),0).rg);
-      vec4 c=texelFetch(img,p,0);float d=luma(c.rgb)-s/(n*n);if(abs(d)*255.<thr)d=0.;o=vec4(clamp(c.rgb+amount*d,0.,1.),c.a);}`;
+      vec4 c=texelFetch(img,p,0);float y=luma(c.rgb),d=y-s/(n*n),lo=y,hi=y;
+      for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++){float v=luma(texelFetch(img,clamp(p+ivec2(i,j),ivec2(0),m),0).rgb);lo=min(lo,v);hi=max(hi,v);}
+      float add=abs(d)*255.<thr?0.:clamp(y+amount*d,lo-3./255.,hi+3./255.)-y;o=vec4(clamp(c.rgb+add,0.,1.),c.a);}`;
     const sh=(type,src)=>{const x=gl.createShader(type);gl.shaderSource(x,src);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));return x};
     const vs=`#version 300 es
     void main(){gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.,0,1);}`;
@@ -154,23 +164,39 @@ function engineCore(sharpen){
     return graphs[r]={graph,tin,tout,T,P,S};
   }
   async function npu(img,w,h,o){
-    const{graph,tin,tout,T,P,S}=await graphFor(o.radius),d=img.data,Y=new Float32Array(w*h),x=new Float32Array(S*S);
+    const{graph,tin,tout,T,P,S}=await graphFor(o.radius),d=img.data,Y=new Float32Array(w*h),x=new Float32Array(S*S),full=new Float32Array(w*h);
     for(let i=0;i<w*h;i++)Y[i]=.299*d[4*i]+.587*d[4*i+1]+.114*d[4*i+2];
     const cl=(v,m)=>v<0?0:v>m?m:v;
     for(let ty=0;ty<h;ty+=T)for(let tx=0;tx<w;tx+=T){
       for(let j=0;j<S;j++){const row=cl(ty+j-P,h-1)*w;for(let i=0;i<S;i++)x[j*S+i]=Y[row+cl(tx+i-P,w-1)]}
       ctx.writeTensor(tin,x);ctx.dispatch(graph,{x:tin},{y:tout});
       const blur=new Float32Array(await ctx.readTensor(tout));
-      for(let j=0;j<T&&ty+j<h;j++)for(let i=0;i<T&&tx+i<w;i++){
-        const q=(ty+j)*w+tx+i,diff=Y[q]-blur[j*T+i];
-        if(Math.abs(diff)<o.thr)continue;
-        const add=o.amount*diff,p=4*q;d[p]+=add;d[p+1]+=add;d[p+2]+=add;
-      }
+      for(let j=0;j<T&&ty+j<h;j++)full.set(blur.subarray(j*T,j*T+Math.min(T,w-tx)),(ty+j)*w+tx);
     }
-    return img;
+    return sharpen(img,w,h,o.amount,o.radius,o.thr,full);
+  }
+
+  /* Bilateral: เกลี่ยเม็ดในพื้นที่สีใกล้กัน โดยรักษาเส้นขอบที่สีต่างกันมาก ทำก่อนขยายภาพ */
+  function smoothSource(src,strength){
+    const w=src.width,h=src.height,cv=newCanvas(w,h),c=cv.getContext("2d",{willReadFrequently:true});
+    c.drawImage(src,0,0);
+    const img=c.getImageData(0,0,w,h),d=img.data,s=d.slice(),sig=6+strength*.35;
+    const range=Float32Array.from({length:766},(_,i)=>Math.exp(-(i*i)/(18*sig*sig)));
+    const space=[];for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++)space.push([x,y,Math.exp(-(x*x+y*y)/4.5)]);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const p=(y*w+x)*4;let r=0,g=0,b=0,sum=0;
+      for(const[dx,dy,ws]of space){
+        const xx=Math.min(w-1,Math.max(0,x+dx)),yy=Math.min(h-1,Math.max(0,y+dy)),q=(yy*w+xx)*4;
+        const k=ws*range[Math.abs(s[q]-s[p])+Math.abs(s[q+1]-s[p+1])+Math.abs(s[q+2]-s[p+2])];
+        r+=s[q]*k;g+=s[q+1]*k;b+=s[q+2]*k;sum+=k;
+      }
+      d[p]=r/sum;d[p+1]=g/sum;d[p+2]=b/sum;
+    }
+    c.putImageData(img,0,0);return cv;
   }
 
   return async function renderOne(src,o,canvas){
+    if(o.smooth>0&&src.width*src.height<=16e6)src=smoothSource(src,o.smooth);
     const sc=o.mp?Math.max(1,Math.sqrt(o.mp*1e6/(src.width*src.height))):o.scale;
     let w=Math.round(src.width*sc),h=Math.round(src.height*sc);
     const k=Math.min(1,Math.sqrt(16e6/(w*h)));w=Math.max(1,Math.floor(w*k));h=Math.max(1,Math.floor(h*k));
@@ -211,8 +237,8 @@ function process(file,o){
     worker.postMessage({file,o});
   });
 }
-const opts=()=>({amount:$("amt").value/100,radius:+$("rad").value,thr:+$("thr").value,scale:+$("scale").value||1,mp:$("scale").value.startsWith("mp")?+$("scale").value.slice(2):0,fmt:$("fmt").value,engine:$("engine").value});
-function labels(){$("av").textContent=$("amt").value+"%";$("rv").textContent=$("rad").value+" พิกเซล";$("tv").textContent=$("thr").value}
+const opts=()=>({smooth:+$("smooth").value,amount:$("amt").value/100,radius:+$("rad").value,thr:+$("thr").value,scale:+$("scale").value||1,mp:$("scale").value.startsWith("mp")?+$("scale").value.slice(2):0,fmt:$("fmt").value,engine:$("engine").value});
+function labels(){$("mv").textContent=$("smooth").value;$("av").textContent=$("amt").value+"%";$("rv").textContent=$("rad").value+" พิกเซล";$("tv").textContent=$("thr").value}
 
 let pvImg=null,pvBefore=null,pvAfter=null,pvTimer,pvRun=0;
 async function preview(){
@@ -237,7 +263,7 @@ function refresh(){
   const done=items.filter(i=>i.blob).length;
   $("go").disabled=busy||!items.length;$("clear").disabled=busy||!items.length;
   $("zip").disabled=$("each").disabled=busy||!done;$("stop").hidden=!busy;$("listbox").hidden=!items.length;
-  for(const id of["amt","rad","thr","scale","fmt","engine","pick"])$(id).disabled=busy;
+  for(const id of["smooth","amt","rad","thr","scale","fmt","engine","pick"])$(id).disabled=busy;
 }
 function row(it,i){
   const li=document.createElement("li"),n=document.createElement("span"),s=document.createElement("span"),v=document.createElement("button");
@@ -324,7 +350,7 @@ $("pick").onchange=e=>{add(e.target.files);e.target.value=""};
 $("drop").ondragover=e=>{e.preventDefault();$("drop").classList.add("over")};
 $("drop").ondragleave=()=>$("drop").classList.remove("over");
 $("drop").ondrop=e=>{e.preventDefault();$("drop").classList.remove("over");add(e.dataTransfer.files)};
-for(const id of["amt","rad","thr","scale","fmt","engine"])$(id).oninput=()=>{labels();if(items.some(i=>i.blob)){reset();refresh();$("status").textContent="ปรับค่าแล้ว กดประมวลผลใหม่"}clearTimeout(pvTimer);pvTimer=setTimeout(preview,250)};
+for(const id of["smooth","amt","rad","thr","scale","fmt","engine"])$(id).oninput=()=>{labels();if(items.some(i=>i.blob)){reset();refresh();$("status").textContent="ปรับค่าแล้ว กดประมวลผลใหม่"}clearTimeout(pvTimer);pvTimer=setTimeout(preview,250)};
 $("split").oninput=draw;
 labels();refresh();
 {
