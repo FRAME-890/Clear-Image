@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}[hidden]{display:none!important}*{box-sizing:border-box}</style>
+</head>
+<body>
+<title>ทำภาพคมชัดทีละชุด</title>
+<meta name="claude:search" content="เครื่องมือเพิ่มความคมชัดและขยายรูปภาพครั้งละหลายร้อยรูป ประมวลผลในเครื่อง ดาวน์โหลดเป็น ZIP หรือแยกไฟล์ batch image sharpener upscaler">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;700&display=swap">
+<style>
+:root{--bg:#eef2f5;--card:#fff;--fg:#14212b;--mute:#5b6b78;--line:#cfd9e0;--acc:#0b6e8f;--on:#fff;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e151b;--card:#17212a;--fg:#e6eef3;--mute:#93a5b3;--line:#2b3a46;--acc:#4cc3e6;--on:#062430;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e151b;--card:#17212a;--fg:#e6eef3;--mute:#93a5b3;--line:#2b3a46;--acc:#4cc3e6;--on:#062430;--bad:#ff8a80;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:15px/1.6 "IBM Plex Sans Thai",sans-serif}
+main{max-width:760px;margin:auto;padding-block:20px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+h1{margin:0;font-size:24px}p{margin:0}.mute{color:var(--mute);font-size:13px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;display:grid;gap:10px;min-width:0}
+#drop{border:2px dashed var(--acc);text-align:center;padding:26px 12px;cursor:pointer}
+#drop.over{background:var(--bg)}
+label{display:grid;gap:2px}input[type=range]{width:100%;accent-color:var(--acc)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+select,button{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:8px 14px}
+button{cursor:pointer}button.main{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:700}
+button:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+progress{width:100%;accent-color:var(--acc)}
+canvas{width:100%;display:block;border-radius:6px}
+ul{list-style:none;margin:0;padding:0;max-height:340px;overflow:auto}
+li{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line);padding:6px 0}
+li button{padding:2px 10px;font-size:13px}
+li .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.err{color:var(--bad)}
+</style>
+<main>
+<header><h1>ทำภาพคมชัดทีละชุด</h1><p class="mute">ครั้งละ 100–300 รูป ประมวลผลในเครื่องของคุณ ไม่อัปโหลดไปที่ใด</p></header>
+<section id="drop" tabindex="0" role="button"><b>แตะเพื่อเลือกรูป หรือลากมาวาง</b><span class="mute">JPG, PNG, WebP เลือกได้หลายรูปพร้อมกัน</span></section>
+<input id="pick" type="file" accept="image/*" multiple hidden>
+<section>
+<label>ความคมชัด <span id="av" class="mute"></span><input id="amt" type="range" min="0" max="250" value="100"></label>
+<label>รัศมีเส้นขอบ <span id="rv" class="mute"></span><input id="rad" type="range" min="1" max="4" value="1"></label>
+<label>กันจุดรบกวน <span id="tv" class="mute"></span><input id="thr" type="range" min="0" max="20" value="3"></label>
+<label>ตัวประมวลผล<select id="engine"><option value="auto">อัตโนมัติ (การ์ดจอก่อน)</option><option value="gpu">การ์ดจอ (GPU)</option><option value="npu">NPU ผ่าน WebNN (ทดลอง)</option><option value="cpu">CPU</option></select></label>
+<p class="mute" id="hw"></p>
+<div class="two">
+<label>ขยายขนาด<select id="scale"><option value="1">เท่าเดิม</option><option value="1.5">1.5 เท่า</option><option value="2">2 เท่า</option></select></label>
+<label>ชนิดไฟล์<select id="fmt"><option value="image/jpeg">JPG (ไฟล์เล็ก)</option><option value="image/png">PNG (ไฟล์ใหญ่)</option></select></label>
+</div>
+</section>
+<section id="pv" hidden><b>ตัวอย่างกลางภาพ (ซ้าย ก่อน / ขวา หลัง)</b><canvas id="cv"></canvas><input id="split" type="range" min="0" max="100" value="50" aria-label="เลื่อนเทียบก่อนหลัง"></section>
+<section>
+<div class="row"><button class="main" id="go" disabled>ประมวลผลทุกภาพ</button><button id="stop" hidden>หยุด</button><button id="clear" disabled>ล้างรายการ</button></div>
+<progress id="bar" max="1" value="0"></progress><p id="status" role="status">ยังไม่ได้เลือกรูป</p>
+<div class="row"><button class="main" id="zip" disabled>โหลด ZIP</button><button id="each" disabled>โหลดแยกทั้งหมด</button></div>
+<div class="row" id="parts"></div>
+<p class="mute" id="note"></p>
+</section>
+<section id="listbox" hidden><ul id="list"></ul></section>
+<p class="mute">เครื่องมือนี้เน้นเส้นขอบและรายละเอียดที่มีอยู่แล้วให้คมขึ้น ไม่ใช่ AI จึงกู้ภาพที่เบลอหนักหรือหลุดโฟกัสมากไม่ได้ ภาพที่ใหญ่เกิน 16 ล้านพิกเซลจะถูกย่อลงเพื่อไม่ให้เครื่องค้าง</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let items=[],busy=false,cancel=false,dl=null,sel=0;
+const inClaude=!!window.claude;
+const ready=inClaude&&window.claude.use?window.claude.use("downloads").then(d=>dl=d).catch(()=>{}):Promise.resolve();
+
+/* ฟังก์ชันนี้ถูกส่งไปรันใน Worker ด้วย จึงต้องไม่อ้างถึงตัวแปรภายนอก */
+function sharpen(img,w,h,amount,radius,thr){
+  const d=img.data,n=w*h,Y=new Float32Array(n),A=new Float32Array(n),B=new Float32Array(n);
+  for(let i=0,j=0;i<n;i++,j+=4)Y[i]=A[i]=.299*d[j]+.587*d[j+1]+.114*d[j+2];
+  const pass=(src,dst,len,lines,step,line)=>{
+    for(let l=0;l<lines;l++){
+      const s=l*line,at=k=>src[s+Math.min(len-1,Math.max(0,k))*step];
+      let sum=0;for(let k=-radius;k<=radius;k++)sum+=at(k);
+      for(let k=0;k<len;k++){dst[s+k*step]=sum/(2*radius+1);sum+=at(k+radius+1)-at(k-radius);}
+    }
+  };
+  for(let p=0;p<2;p++){pass(A,B,w,h,1,w);pass(B,A,h,w,w,1);}
+  for(let i=0,j=0;i<n;i++,j+=4){
+    const diff=Y[i]-A[i];
+    if(Math.abs(diff)<thr)continue;
+    const add=amount*diff;d[j]+=add;d[j+1]+=add;d[j+2]+=add;
+  }
+  return img;
+}
+/* engineCore ถูกส่งไปรันใน Worker ทั้งก้อน จึงต้องไม่อ้างถึงตัวแปรภายนอก */
+function engineCore(sharpen){
+  const newCanvas=(w,h)=>{if(typeof OffscreenCanvas!=="undefined")return new OffscreenCanvas(w,h);const c=document.createElement("canvas");c.width=w;c.height=h;return c};
+
+  /* การ์ดจอ: WebGL2 เบลอสองรอบ (เก็บค่า 16 บิตใน 2 ช่องสี) แล้วเร่งเส้นขอบ */
+  let G=null;
+  function initGPU(){
+    const cv=newCanvas(1,1),gl=cv.getContext("webgl2",{premultipliedAlpha:false,antialias:false,powerPreference:"high-performance"});
+    if(!gl)throw Error("ไม่มี WebGL2");
+    const head=`#version 300 es
+    precision highp float;precision highp int;precision highp sampler2D;
+    uniform sampler2D img,tmp;uniform int R;uniform float amount,thr;out vec4 o;
+    float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
+    float unpack(vec2 v){return (v.x*65280.+v.y*255.)/65535.;}`;
+    const fs1=head+`void main(){ivec2 p=ivec2(gl_FragCoord.xy),m=textureSize(img,0)-1;float s=0.,n=float(2*R+1);
+      for(int k=-2*R;k<=2*R;k++)s+=(n-float(abs(k)))*luma(texelFetch(img,clamp(p+ivec2(k,0),ivec2(0),m),0).rgb);
+      float v=floor(clamp(s/(n*n),0.,1.)*65535.+.5);o=vec4(floor(v/256.)/255.,mod(v,256.)/255.,0,1);}`;
+    const fs2=head+`void main(){ivec2 m=textureSize(img,0)-1,p=ivec2(int(gl_FragCoord.x),m.y-int(gl_FragCoord.y));float s=0.,n=float(2*R+1);
+      for(int k=-2*R;k<=2*R;k++)s+=(n-float(abs(k)))*unpack(texelFetch(tmp,clamp(p+ivec2(0,k),ivec2(0),m),0).rg);
+      vec4 c=texelFetch(img,p,0);float d=luma(c.rgb)-s/(n*n);if(abs(d)*255.<thr)d=0.;o=vec4(clamp(c.rgb+amount*d,0.,1.),c.a);}`;
+    const sh=(type,src)=>{const x=gl.createShader(type);gl.shaderSource(x,src);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));return x};
+    const vs=`#version 300 es
+    void main(){gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.,0,1);}`;
+    const prog=f=>{const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,f));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error("GPU ไม่รองรับ");return p};
+    return{cv,gl,p1:prog(fs1),p2:prog(fs2)};
+  }
+  function gpu(src,w,h,o){
+    if(!G||G.gl.isContextLost())G=initGPU();
+    const{cv,gl,p1,p2}=G,max=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if(w>max||h>max)throw Error("ภาพใหญ่เกินที่การ์ดจอรับได้");
+    cv.width=w;cv.height=h;
+    if(gl.drawingBufferWidth!==w||gl.drawingBufferHeight!==h)throw Error("การ์ดจอมีหน่วยความจำไม่พอ");
+    const tex=(unit,data)=>{const t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+      if(data)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,data);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);return t};
+    const a=tex(0,src),b=tex(1,null),fb=gl.createFramebuffer();
+    gl.viewport(0,0,w,h);
+    const run=(p,target)=>{gl.useProgram(p);gl.uniform1i(gl.getUniformLocation(p,"img"),0);gl.uniform1i(gl.getUniformLocation(p,"tmp"),1);
+      gl.uniform1i(gl.getUniformLocation(p,"R"),o.radius);gl.uniform1f(gl.getUniformLocation(p,"amount"),o.amount);gl.uniform1f(gl.getUniformLocation(p,"thr"),o.thr);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,target);gl.drawArrays(gl.TRIANGLES,0,3)};
+    /* รอบแรกยังไม่ผูก b เป็นอินพุต กันการอ่านและเขียนเท็กซ์เจอร์เดียวกัน */
+    gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,b,0);
+    run(p1,fb);
+    gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,b);
+    run(p2,null);
+    const failed=gl.getError()!==gl.NO_ERROR||gl.isContextLost();
+    gl.deleteTexture(a);gl.deleteTexture(b);gl.deleteFramebuffer(fb);
+    if(failed)throw Error("การ์ดจอประมวลผลไม่สำเร็จ");
+    return cv;
+  }
+
+  /* NPU: WebNN คำนวณภาพเบลอทีละแผ่น 512x512 เบราว์เซอร์เป็นผู้เลือกชิปจริง */
+  let ctx=null;const graphs={};
+  async function graphFor(r){
+    if(graphs[r])return graphs[r];
+    if(!navigator.ml)throw Error("ไม่มี WebNN");
+    ctx=ctx||await navigator.ml.createContext({accelerated:true,powerPreference:"low-power"});
+    const T=512,P=2*r,S=T+2*P,n=2*r+1,k=2*P+1,b=new MLGraphBuilder(ctx);
+    const w=Float32Array.from({length:k},(_,i)=>(n-Math.abs(i-P))/(n*n));
+    const kern=shape=>b.constant({dataType:"float32",shape},w);
+    const x=b.input("x",{dataType:"float32",shape:[1,1,S,S]});
+    const y=b.conv2d(b.conv2d(x,kern([1,1,1,k])),kern([1,1,k,1]));
+    const graph=await b.build({y});
+    const tin=await ctx.createTensor({dataType:"float32",shape:[1,1,S,S],writable:true});
+    const tout=await ctx.createTensor({dataType:"float32",shape:[1,1,T,T],readable:true});
+    return graphs[r]={graph,tin,tout,T,P,S};
+  }
+  async function npu(img,w,h,o){
+    const{graph,tin,tout,T,P,S}=await graphFor(o.radius),d=img.data,Y=new Float32Array(w*h),x=new Float32Array(S*S);
+    for(let i=0;i<w*h;i++)Y[i]=.299*d[4*i]+.587*d[4*i+1]+.114*d[4*i+2];
+    const cl=(v,m)=>v<0?0:v>m?m:v;
+    for(let ty=0;ty<h;ty+=T)for(let tx=0;tx<w;tx+=T){
+      for(let j=0;j<S;j++){const row=cl(ty+j-P,h-1)*w;for(let i=0;i<S;i++)x[j*S+i]=Y[row+cl(tx+i-P,w-1)]}
+      ctx.writeTensor(tin,x);ctx.dispatch(graph,{x:tin},{y:tout});
+      const blur=new Float32Array(await ctx.readTensor(tout));
+      for(let j=0;j<T&&ty+j<h;j++)for(let i=0;i<T&&tx+i<w;i++){
+        const q=(ty+j)*w+tx+i,diff=Y[q]-blur[j*T+i];
+        if(Math.abs(diff)<o.thr)continue;
+        const add=o.amount*diff,p=4*q;d[p]+=add;d[p+1]+=add;d[p+2]+=add;
+      }
+    }
+    return img;
+  }
+
+  return async function renderOne(src,o,canvas){
+    let w=Math.round(src.width*o.scale),h=Math.round(src.height*o.scale);
+    const k=Math.min(1,Math.sqrt(16e6/(w*h)));w=Math.max(1,Math.floor(w*k));h=Math.max(1,Math.floor(h*k));
+    canvas.width=w;canvas.height=h;
+    const c=canvas.getContext("2d",{willReadFrequently:true});
+    const paint=()=>{c.clearRect(0,0,w,h);if(o.fmt==="image/jpeg"){c.fillStyle="#fff";c.fillRect(0,0,w,h)}c.imageSmoothingQuality="high";c.drawImage(src,0,0,w,h)};
+    paint();
+    try{
+      if(o.engine==="gpu"||o.engine==="auto"){const out=gpu(canvas,w,h,o);c.clearRect(0,0,w,h);c.drawImage(out,0,0);return"GPU"}
+      if(o.engine==="npu"){c.putImageData(await npu(c.getImageData(0,0,w,h),w,h,o),0,0);return"WebNN"}
+    }catch(e){paint()}
+    c.putImageData(sharpen(c.getImageData(0,0,w,h),w,h,o.amount,o.radius,o.thr),0,0);
+    return"CPU";
+  };
+}
+const renderOne=engineCore(sharpen);
+
+/* Worker ทำให้หน้าเว็บไม่ค้าง ถ้าเครื่องไม่รองรับจะทำในหน้าหลักแทน */
+let worker=null;
+try{
+  if(window.OffscreenCanvas&&window.createImageBitmap){
+    const code=sharpen.toString()+engineCore.toString()+`const renderOne=engineCore(sharpen);onmessage=async e=>{try{const{file,o}=e.data;const bm=await createImageBitmap(file,{imageOrientation:"from-image"});const cv=new OffscreenCanvas(1,1);const used=await renderOne(bm,o,cv);bm.close();postMessage({used,blob:await cv.convertToBlob({type:o.fmt,quality:.93})});}catch(x){postMessage({error:String(x)})}}`;
+    worker=new Worker(URL.createObjectURL(new Blob([code],{type:"text/javascript"})));
+  }
+}catch(e){worker=null}
+function loadImg(file){return new Promise((ok,no)=>{const u=URL.createObjectURL(file),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=()=>{URL.revokeObjectURL(u);no(Error("เปิดรูปไม่ได้"))};i.src=u})}
+async function onMain(file,o){
+  const i=await loadImg(file),cv=document.createElement("canvas");
+  const used=await renderOne(i,o,cv);
+  const b=await new Promise(r=>cv.toBlob(r,o.fmt,.93));cv.width=cv.height=1;
+  if(!b)throw Error("บันทึกภาพไม่ได้");return{blob:b,used};
+}
+function process(file,o){
+  if(!worker)return onMain(file,o);
+  return new Promise((ok,no)=>{
+    worker.onmessage=e=>e.data.blob?ok(e.data):onMain(file,o).then(ok,no);
+    worker.onerror=()=>{worker=null;onMain(file,o).then(ok,no)};
+    worker.postMessage({file,o});
+  });
+}
+const opts=()=>({amount:$("amt").value/100,radius:+$("rad").value,thr:+$("thr").value,scale:+$("scale").value,fmt:$("fmt").value,engine:$("engine").value});
+function labels(){$("av").textContent=$("amt").value+"%";$("rv").textContent=$("rad").value+" พิกเซล";$("tv").textContent=$("thr").value}
+
+let pvImg=null,pvBefore=null,pvAfter=null,pvTimer,pvRun=0;
+async function preview(){
+  const it=items[sel],run=++pvRun;if(!it){$("pv").hidden=true;return}
+  try{
+    const img=await loadImg(it.file);if(run!==pvRun)return;
+    const o=opts(),s=Math.min(1,480/(img.width*o.scale)),cw=Math.round(img.width*s),ch=Math.min(img.height,Math.round(cw*.66));
+    const crop=document.createElement("canvas");crop.width=cw;crop.height=ch;
+    crop.getContext("2d").drawImage(img,(img.width-cw)/2,(img.height-ch)/2,cw,ch,0,0,cw,ch);
+    pvAfter=document.createElement("canvas");await renderOne(crop,o,pvAfter);
+    pvBefore=crop;$("pv").hidden=false;draw();
+  }catch(e){$("pv").hidden=true}
+}
+function draw(){
+  if(!pvAfter)return;const cv=$("cv"),w=pvAfter.width,h=pvAfter.height,x=Math.round(w*$("split").value/100),c=cv.getContext("2d");
+  cv.width=w;cv.height=h;c.drawImage(pvAfter,0,0);
+  if(x>0)c.drawImage(pvBefore,0,0,pvBefore.width*x/w,pvBefore.height,0,0,x,h);
+  c.fillStyle="#fff";c.fillRect(x-1,0,2,h);
+}
+function refresh(){
+  const done=items.filter(i=>i.blob).length;
+  $("go").disabled=busy||!items.length;$("clear").disabled=busy||!items.length;
+  $("zip").disabled=$("each").disabled=busy||!done;$("stop").hidden=!busy;$("listbox").hidden=!items.length;
+  for(const id of["amt","rad","thr","scale","fmt","engine","pick"])$(id).disabled=busy;
+}
+function row(it,i){
+  const li=document.createElement("li"),n=document.createElement("span"),s=document.createElement("span"),v=document.createElement("button");
+  n.className="n";n.textContent=it.file.name;s.className="mute";s.textContent="รอ";v.textContent="ดู";
+  v.onclick=()=>{sel=i;preview()};
+  const b=document.createElement("button");b.textContent="โหลด";b.hidden=true;b.onclick=()=>save(it.blob,it.name);
+  li.append(n,s,v,b);it.state=s;it.btn=b;$("list").append(li);
+}
+function add(files){
+  if(busy)return;
+  for(const f of files){if(!f.type.startsWith("image/"))continue;const it={file:f};row(it,items.length);items.push(it)}
+  $("status").textContent=items.length?`เลือกแล้ว ${items.length} รูป`:"ไม่พบไฟล์รูป";
+  refresh();preview();
+}
+function reset(){for(const it of items){it.blob=null;it.btn.hidden=true;it.state.textContent="รอ";it.state.className="mute"}$("bar").value=0;$("parts").replaceChildren()}
+
+$("go").onclick=async()=>{
+  reset();busy=true;cancel=false;refresh();
+  const o=opts(),used=new Set();let ok=0,bad=0;const count={},t0=performance.now();
+  for(let i=0;i<items.length&&!cancel;i++){
+    const it=items[i];$("status").textContent=`กำลังทำ ${i+1} จาก ${items.length} รูป (เปิดหน้านี้ค้างไว้)`;it.state.textContent="กำลังทำ";
+    try{
+      const out=await process(it.file,o);it.blob=out.blob;count[out.used]=(count[out.used]||0)+1;
+      const ext=it.blob.type==="image/png"?"png":"jpg",base=it.file.name.replace(/\.[^.]*$/,"").replace(/[\\/:*?"<>|]/g,"_")||"image";
+      let name=`${base}_sharp.${ext}`,k=2;while(used.has(name.toLowerCase()))name=`${base}_sharp_${k++}.${ext}`;
+      used.add(name.toLowerCase());it.name=name;it.btn.hidden=false;it.state.textContent="เสร็จ · "+out.used;ok++;
+    }catch(e){it.state.textContent="ไม่สำเร็จ";it.state.className="err";bad++}
+    $("bar").value=(i+1)/items.length;
+    await new Promise(r=>setTimeout(r));
+  }
+  busy=false;$("status").textContent=`${cancel?"หยุดแล้ว":"เสร็จแล้ว"} สำเร็จ ${ok} รูป`+(bad?` ไม่สำเร็จ ${bad} รูป`:"")+` ใช้เวลา ${((performance.now()-t0)/1000).toFixed(1)} วินาที`+Object.entries(count).map(([k,v])=>` · ${k} ${v} รูป`).join("");refresh();
+};
+$("stop").onclick=()=>{cancel=true};
+$("clear").onclick=()=>{items=[];sel=0;pvRun++;pvAfter=null;$("list").replaceChildren();$("parts").replaceChildren();$("pv").hidden=true;$("bar").value=0;$("pick").value="";$("status").textContent="ยังไม่ได้เลือกรูป";refresh()};
+
+/* ZIP แบบไม่บีบอัดซ้ำ (รูปถูกบีบอัดอยู่แล้ว) ชื่อไฟล์เป็น UTF-8 รองรับภาษาไทย */
+const T=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0});
+function crc(u){let c=~0;for(let i=0;i<u.length;i++)c=T[(c^u[i])&255]^(c>>>8);return~c>>>0}
+function rec(size,fields){const a=new Uint8Array(size),v=new DataView(a.buffer);let p=0;for(const[b,x]of fields){b===2?v.setUint16(p,x,true):v.setUint32(p,x,true);p+=b}return a}
+async function makeZip(list){
+  const parts=[],dir=[];let off=0,dsize=0;
+  const t=new Date(),time=t.getHours()<<11|t.getMinutes()<<5|t.getSeconds()>>1,date=(t.getFullYear()-1980)<<9|(t.getMonth()+1)<<5|t.getDate();
+  for(const it of list){
+    const name=new TextEncoder().encode(it.name),c=crc(new Uint8Array(await it.blob.arrayBuffer())),s=it.blob.size;
+    const meta=[[2,20],[2,0x800],[2,0],[2,time],[2,date],[4,c],[4,s],[4,s],[2,name.length],[2,0]];
+    parts.push(rec(30,[[4,0x04034b50],...meta]),name,it.blob);
+    dir.push(rec(46,[[4,0x02014b50],[2,20],...meta,[2,0],[2,0],[2,0],[4,0],[4,off]]),name);
+    off+=30+name.length+s;dsize+=46+name.length;
+  }
+  return new Blob([...parts,...dir,rec(22,[[4,0x06054b50],[2,0],[2,0],[2,list.length],[2,list.length],[4,dsize],[4,off],[2,0]])],{type:"application/zip"});
+}
+async function save(blob,name){
+  await ready;
+  try{
+    if(dl){await dl.save({filename:name,data:blob})}
+    else if(inClaude){throw Error("หน้านี้บันทึกไฟล์ไม่ได้ ให้ใช้ไฟล์ HTML ที่แนบในแชตแทน")}
+    else{const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+    return true;
+  }catch(e){
+    $("status").textContent=e.code==="declined"?"ยกเลิกการบันทึกแล้ว":e.code==="too_large"?"ไฟล์ใหญ่เกินไป ลองเลือกรูปให้น้อยลง":"บันทึกไม่สำเร็จ: "+(e.message||e.code);
+    return false;
+  }
+}
+$("zip").onclick=async()=>{
+  const groups=[[]];let size=0;
+  const max=/Android/.test(navigator.userAgent)?180e6:700e6;
+  for(const it of items.filter(i=>i.blob)){
+    if(size+it.blob.size>max&&size){groups.push([]);size=0}
+    groups[groups.length-1].push(it);size+=it.blob.size;
+  }
+  const box=$("parts");box.replaceChildren();
+  const one=async i=>{$("status").textContent="กำลังรวมไฟล์ ZIP…";const z=await makeZip(groups[i]);if(await save(z,groups.length>1?`sharp_images_${i+1}.zip`:"sharp_images.zip"))$("status").textContent="ส่งไฟล์ ZIP ให้ดาวน์โหลดแล้ว"};
+  if(groups.length===1)return one(0);
+  groups.forEach((g,i)=>{const b=document.createElement("button");b.textContent=`ZIP ชุดที่ ${i+1} (${g.length} รูป)`;b.onclick=()=>one(i);box.append(b)});
+  $("status").textContent="ไฟล์รวมใหญ่ จึงแบ่งเป็นหลายชุด กดโหลดทีละชุด";
+};
+$("each").onclick=async()=>{
+  for(const it of items.filter(i=>i.blob)){if(!await save(it.blob,it.name))break;await new Promise(r=>setTimeout(r,350))}
+};
+$("note").textContent=inClaude?"ในหน้านี้ การโหลดแยกอาจถามยืนยันทีละไฟล์ ถ้ามีหลายรูปแนะนำให้โหลด ZIP":"ถ้าเบราว์เซอร์ถามว่าอนุญาตให้ดาวน์โหลดหลายไฟล์ไหม ให้กดอนุญาต";
+$("drop").onclick=()=>$("pick").click();
+$("drop").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();$("pick").click()}};
+$("pick").onchange=e=>{add(e.target.files);e.target.value=""};
+$("drop").ondragover=e=>{e.preventDefault();$("drop").classList.add("over")};
+$("drop").ondragleave=()=>$("drop").classList.remove("over");
+$("drop").ondrop=e=>{e.preventDefault();$("drop").classList.remove("over");add(e.dataTransfer.files)};
+for(const id of["amt","rad","thr","scale","fmt","engine"])$(id).oninput=()=>{labels();if(items.some(i=>i.blob)){reset();refresh();$("status").textContent="ปรับค่าแล้ว กดประมวลผลใหม่"}clearTimeout(pvTimer);pvTimer=setTimeout(preview,250)};
+$("split").oninput=draw;
+labels();refresh();
+{
+  const g=document.createElement("canvas").getContext("webgl2");
+  $("hw").textContent=`การ์ดจอ (WebGL2): ${g?"ใช้ได้":"ใช้ไม่ได้"} · WebNN: ${navigator.ml?"เบราว์เซอร์มีให้ลอง":"ยังไม่เปิดในเบราว์เซอร์นี้"} · ถ้าโหมดที่เลือกใช้ไม่ได้ จะใช้ CPU แทน`;
+}
+</script>
+</body>
+</html>
