@@ -45,7 +45,7 @@ li .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowr
 <label>ตัวประมวลผล<select id="engine"><option value="auto">อัตโนมัติ (การ์ดจอก่อน)</option><option value="gpu">การ์ดจอ (GPU)</option><option value="npu">NPU ผ่าน WebNN (ทดลอง)</option><option value="cpu">CPU</option></select></label>
 <p class="mute" id="hw"></p>
 <div class="two">
-<label>ขยายขนาด<select id="scale"><option value="1">เท่าเดิม</option><option value="1.5">1.5 เท่า</option><option value="2">2 เท่า</option></select></label>
+<label>ขยายขนาด<select id="scale"><option value="1">เท่าเดิม</option><option value="1.5">1.5 เท่า</option><option value="2">2 เท่า</option><option value="3">3 เท่า</option><option value="mp10">ให้ได้ 10 ล้านพิกเซล</option><option value="mp12">ให้ได้ 12 ล้านพิกเซล</option></select></label>
 <label>ชนิดไฟล์<select id="fmt"><option value="image/jpeg">JPG (ไฟล์เล็ก)</option><option value="image/png">PNG (ไฟล์ใหญ่)</option></select></label>
 </div>
 </section>
@@ -171,7 +171,8 @@ function engineCore(sharpen){
   }
 
   return async function renderOne(src,o,canvas){
-    let w=Math.round(src.width*o.scale),h=Math.round(src.height*o.scale);
+    const sc=o.mp?Math.max(1,Math.sqrt(o.mp*1e6/(src.width*src.height))):o.scale;
+    let w=Math.round(src.width*sc),h=Math.round(src.height*sc);
     const k=Math.min(1,Math.sqrt(16e6/(w*h)));w=Math.max(1,Math.floor(w*k));h=Math.max(1,Math.floor(h*k));
     canvas.width=w;canvas.height=h;
     const c=canvas.getContext("2d",{willReadFrequently:true});
@@ -210,7 +211,7 @@ function process(file,o){
     worker.postMessage({file,o});
   });
 }
-const opts=()=>({amount:$("amt").value/100,radius:+$("rad").value,thr:+$("thr").value,scale:+$("scale").value,fmt:$("fmt").value,engine:$("engine").value});
+const opts=()=>({amount:$("amt").value/100,radius:+$("rad").value,thr:+$("thr").value,scale:+$("scale").value||1,mp:$("scale").value.startsWith("mp")?+$("scale").value.slice(2):0,fmt:$("fmt").value,engine:$("engine").value});
 function labels(){$("av").textContent=$("amt").value+"%";$("rv").textContent=$("rad").value+" พิกเซล";$("tv").textContent=$("thr").value}
 
 let pvImg=null,pvBefore=null,pvAfter=null,pvTimer,pvRun=0;
@@ -218,7 +219,8 @@ async function preview(){
   const it=items[sel],run=++pvRun;if(!it){$("pv").hidden=true;return}
   try{
     const img=await loadImg(it.file);if(run!==pvRun)return;
-    const o=opts(),s=Math.min(1,480/(img.width*o.scale)),cw=Math.round(img.width*s),ch=Math.min(img.height,Math.round(cw*.66));
+    const o=opts();if(o.mp){o.scale=Math.max(1,Math.sqrt(o.mp*1e6/(img.width*img.height)));o.mp=0}
+    const s=Math.min(1,480/(img.width*o.scale)),cw=Math.round(img.width*s),ch=Math.min(img.height,Math.round(cw*.66));
     const crop=document.createElement("canvas");crop.width=cw;crop.height=ch;
     crop.getContext("2d").drawImage(img,(img.width-cw)/2,(img.height-ch)/2,cw,ch,0,0,cw,ch);
     pvAfter=document.createElement("canvas");await renderOne(crop,o,pvAfter);
